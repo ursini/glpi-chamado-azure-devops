@@ -212,7 +212,7 @@ def pedir_token_azure():
     j.attributes("-topmost", True)
     tk.Label(j, text="Token do Azure DevOps para criar o card", font=("Segoe UI", 12, "bold"), fg=COR_DW).grid(row=0, column=0, columnspan=2, sticky="w")
     tk.Label(j, text="O chamado já foi aberto. Com o token, o robô cria o card no board e liga com o chamado.\n"
-                     "Criar em dev.azure.com/DWRPA > User settings > Personal access tokens > New Token,\n"
+                     "Criar em dev.azure.com/dwlaw > User settings > Personal access tokens > New Token,\n"
                      "escopo Custom defined e só Work Items: Read & write.",
              fg="#555", justify="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 8))
     tk.Label(j, text="Token").grid(row=2, column=0, sticky="w")
@@ -235,7 +235,7 @@ def pedir_token_azure():
     return resultado.get("dados")
 
 
-def exibir_resultado(chamado: ChamadoGlpiModel):
+def exibir_resultado(chamado: ChamadoGlpiModel, url_card: str):
     """Mostra o número do chamado e o que colar no card do Azure."""
     j = tk.Tk()
     j.title("Chamado aberto")
@@ -257,7 +257,7 @@ def exibir_resultado(chamado: ChamadoGlpiModel):
         tk.Button(quadro, text="Copiar", command=copiar).pack(side="left", padx=4)
 
     linha("Link do chamado", chamado.link_chamado)
-    link_card = f"https://dev.azure.com/DWRPA/RPA/_workitems/edit/{chamado.card_azure}" if chamado.card_azure else ""
+    link_card = f"{url_card}{chamado.card_azure}" if chamado.card_azure else ""
     if chamado.card_criado_pelo_robo:
         tk.Label(j, text=f"Card {chamado.card_azure} criado no board e ligado ao chamado", font=("Segoe UI", 11, "bold"),
                  fg="seagreen").pack(anchor="w", pady=(10, 0))

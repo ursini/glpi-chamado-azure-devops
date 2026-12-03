@@ -13,6 +13,10 @@ import urllib.request
 from urllib.parse import quote
 
 VERSAO = "api-version=7.0"
+# board do RPA - Consulta (mudou na daily de 02/12/2026); o config.json pode sobrescrever
+ORG_PADRAO = "https://dev.azure.com/dwlaw"
+PROJETO_PADRAO = "RPA - Consulta"
+TIME_PADRAO = "RPA - Consulta Team"
 
 
 def _conectar_ipv4(endereco, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, *args, **kwargs):
@@ -48,7 +52,7 @@ class TokenAzureRecusado(Exception):
 class AzureDevOpsHelper:
     def __init__(self, config: dict, token: str):
         self.config = config
-        self.base = f"{config.get('url_azure', 'https://dev.azure.com/DWRPA').rstrip('/')}/{quote(config.get('projeto_azure', 'RPA'))}"
+        self.base = f"{config.get('url_azure', ORG_PADRAO).rstrip('/')}/{quote(config.get('projeto_azure', PROJETO_PADRAO))}"
         self.auth = "Basic " + base64.b64encode(f":{token}".encode()).decode()
 
     def _chamar(self, metodo: str, url: str, acao: str, corpo=None, tipo="application/json", tentativas=5):
@@ -84,17 +88,34 @@ class AzureDevOpsHelper:
             raise RuntimeError(f"Erro ao {acao} no Azure (HTTP {ex.code}): {detalhe}")
 
     def sprint_atual(self):
-        """Caminho da sprint atual do time (ex.: RPA\\Sprint- 50 - Sprint 13), ou None se não achar."""
-        time = quote(self.config.get("time_azure", "RPA Team"))
+        """Caminho da sprint atual do time (ex.: RPA - Consulta\\SP - DEZ - 2026), ou None se não achar."""
+        time = quote(self.config.get("time_azure", TIME_PADRAO))
         dados = self._chamar("GET", f"{self.base}/{time}/_apis/work/teamsettings/iterations?$timeframe=current&{VERSAO}", "buscar a sprint atual")
         valores = dados.get("value") or []
         return valores[0]["path"] if valores else None
+
+    def area_do_time(self):
+        """Área padrão do time (a que o board dele mostra). Sem ela o card cai fora do Taskboard.
+        "area_azure" no config força uma área fixa; se não achar, usa a raiz do projeto."""
+        fixa = (self.config.get("area_azure") or "").strip()
+        if fixa:
+            return fixa
+        try:
+            time = quote(self.config.get("time_azure", TIME_PADRAO))
+            dados = self._chamar("GET", f"{self.base}/{time}/_apis/work/teamsettings/teamfieldvalues?{VERSAO}", "buscar a área do time")
+            if (dados.get("field") or {}).get("referenceName", "System.AreaPath") == "System.AreaPath" and dados.get("defaultValue"):
+                return dados["defaultValue"]
+        except TokenAzureRecusado:
+            raise
+        except Exception as ex:
+            logging.warning(f"AZURE: NÃO CONSEGUI DESCOBRIR A ÁREA DO TIME, USANDO A DO PROJETO: {ex}")
+        return self.config.get("projeto_azure", PROJETO_PADRAO)
 
     def mover_para_topo(self, id_card: int):
         """Põe o card no topo do backlog do time (e, com isso, no topo do Taskboard), como arrastar na tela.
         Pela API o Azure cria o card sem ordem, e card sem ordem vai para o fim da página."""
         try:
-            time = quote(self.config.get("time_azure", "RPA Team"))
+            time = quote(self.config.get("time_azure", TIME_PADRAO))
             backlog = self._chamar("GET", f"{self.base}/{time}/_apis/work/backlogs/Microsoft.RequirementCategory/workItems?api-version=7.0-preview.1",
                                    "buscar a ordem do backlog")
             primeiro = next((w["target"]["id"] for w in backlog.get("workItems") or [] if w["target"]["id"] != id_card), 0)
@@ -108,7 +129,7 @@ class AzureDevOpsHelper:
         """E-mail (ou nome) de quem é o token: é a pessoa rodando o robô, e o card fica no nome dela.
         Devolve None se não conseguir descobrir; aí o card é criado sem responsável."""
         try:
-            org = self.config.get("url_azure", "https://dev.azure.com/DWRPA").rstrip("/")
+            org = self.config.get("url_azure", ORG_PADRAO).rstrip("/")
             usuario = self._chamar("GET", f"{org}/_apis/connectionData", "descobrir o dono do token").get("authenticatedUser") or {}
             email = ((usuario.get("properties") or {}).get("Account") or {}).get("$value")
             return email or usuario.get("providerDisplayName")
@@ -126,9 +147,11 @@ class AzureDevOpsHelper:
             "System.Title": chamado.titulo_azure,
             "Microsoft.VSTS.TCM.ReproSteps": chamado.repro_steps_azure,
             "System.Tags": self.config.get("tag_card", "CONS"),
-            "System.AreaPath": self.config.get("projeto_azure", "RPA"),
+            "System.AreaPath": self.area_do_time(),
             "Microsoft.VSTS.Common.Priority": "2",
             "Microsoft.VSTS.Common.Severity": "3 - Medium",
+            # campo obrigatório do Bug no projeto RPA - Consulta: número do chamado no GLPI
+            "Custom.GLPI": int(chamado.numero_chamado),
         }
         if sprint:
             campos["System.IterationPath"] = sprint
