@@ -1,10 +1,13 @@
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 
 
 TIPOS_SERVICO = ["Erros Especifico", "Erro Geral"]
 PRIORIDADES = {"Muito Alta": "5", "Alta": "4", "Média": "3", "Baixa": "2", "Muito Baixa": "1"}
+# prefixo que o robô já coloca no título do GLPI; se o analista digitar, sai daqui para não repetir
+PREFIXO_DIGITADO = re.compile(r"^\s*(?:RPA\s*-\s*CONSULTAS\s*\|\s*)+", re.IGNORECASE)
 
 
 @dataclass
@@ -28,6 +31,9 @@ class ChamadoGlpiModel:
     link_chamado: str = ""
     card_criado_pelo_robo: bool = False   # o campo Card no Azure veio vazio e o robô criou
     aviso_card: str = ""                  # motivo de o card não ter sido criado
+
+    def __post_init__(self):
+        self.titulo = limpar_titulo(self.titulo)
 
     @property
     def titulo_glpi(self) -> str:
@@ -68,3 +74,8 @@ class ChamadoGlpiModel:
         if self.card_azure and not self.card_azure.isdigit():
             erros.append("Card do Azure deve ser só o número (ex.: 49680).")
         return erros
+
+
+def limpar_titulo(titulo: str) -> str:
+    """Tira o "RPA - Consultas |" digitado no começo; o robô coloca esse prefixo sozinho."""
+    return PREFIXO_DIGITADO.sub("", titulo or "").strip()
