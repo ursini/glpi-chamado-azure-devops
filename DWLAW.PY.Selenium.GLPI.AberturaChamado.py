@@ -46,7 +46,7 @@ def main():
             return
         logging.info(f"FIM DO PROCESSO: CHAMADO {chamado.numero_chamado}")
         robo.dispose()
-        exibir_resultado(chamado)
+        exibir_resultado(chamado, config["url_card_azure"])
     except Exception as ex:
         logging.error(f"Erro: {ex}")
         robo.salvar_print("erro")

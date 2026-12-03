@@ -34,17 +34,20 @@ class AberturaChamado(Automation):
 
     # GLPI (todos os seletores em XPath)
     SEL_LOGADO = (By.XPATH, "//a[contains(@href,'logout.php')]")
+    SEL_SESSAO_EXPIRADA = (By.XPATH, "//*[contains(normalize-space(.),'sessão expirou')][not(*)]")
     SEL_LOGIN_GLPI = (By.XPATH, "//input[@id='login_name']")
     SEL_BOTAO_MICROSOFT = (By.XPATH, "//button[@name='samlIdpId']")
-    SEL_RADIO_CONSULTAS = (By.XPATH, "//input[@name='formcreator_field_32' and @value='Consultas']")
-    SEL_SERVICO = (By.XPATH, "//select[@name='formcreator_field_33']/following-sibling::span[contains(@class,'select2')][1]"
+    # Formulário RPA nativo do GLPI 11 (/Form/Render/{id}); o Formcreator foi removido na atualização
+    SEL_RADIO_CONSULTAS = (By.XPATH, "//input[@name='answers_47[]' and @type='radio']"
+                                     "[following-sibling::*[normalize-space()='Consultas'] or parent::*[normalize-space()='Consultas']]")
+    SEL_SERVICO = (By.XPATH, "//select[@name='answers_48[items_ids]']/following-sibling::span[contains(@class,'select2')][1]"
                              "//span[contains(@class,'select2-selection--single')]")
     SEL_OPCOES_SELECT2 = (By.XPATH, "//li[contains(@class,'select2-results__option')]")
-    SEL_DESCRICAO = (By.XPATH, "//textarea[@name='formcreator_field_37']")
-    SEL_PRIORIDADE = (By.XPATH, "//select[@name='formcreator_field_77']")
-    SEL_ANEXO = (By.XPATH, "//input[@type='file' and starts-with(@name,'_uploader_formcreator_field_38')]")
-    SEL_ANEXOS_ENVIADOS = (By.XPATH, "//input[starts-with(@name,'_formcreator_field_38')]")
-    SEL_BOTAO_ENVIAR = (By.XPATH, "//form[starts-with(@name,'plugin_formcreator_form')]//button[@name='add']")
+    SEL_DESCRICAO = (By.XPATH, "//textarea[@name='answers_53']")
+    SEL_PRIORIDADE = (By.XPATH, "//select[@name='answers_54']")
+    SEL_ANEXO = (By.XPATH, "//input[@type='file' and @name='_uploader_answers_55[]']")
+    SEL_ANEXOS_ENVIADOS = (By.XPATH, "//input[starts-with(@name,'_answers_55[')]")
+    SEL_BOTAO_ENVIAR = (By.XPATH, "//form[@id='forms_form_answers']//button[@data-glpi-form-renderer-action='submit']")
     SEL_LINK_CHAMADO = (By.XPATH, "//a[contains(@href,'ticket.form.php?id=')]")
     SEL_RESULTADO_BUSCA = (By.XPATH, "//table[contains(@class,'search-results')]//a[contains(@href,'ticket.form.php?id=')]")
     SEL_EDITAR_DESCRICAO = (By.XPATH, "//div[contains(@class,'ITILContent')]//a[contains(@class,'edit-timeline-item')]")
@@ -155,7 +158,19 @@ class AberturaChamado(Automation):
             time.sleep(0.5)
 
     def na_tela_de_login(self) -> bool:
-        return "login.microsoftonline" in self.driver.current_url or self.existe(self.SEL_LOGIN_GLPI)
+        return ("login.microsoftonline" in self.driver.current_url or self.existe(self.SEL_LOGIN_GLPI)
+                or self.sessao_expirada())
+
+    def sessao_expirada(self) -> bool:
+        """Tela "Sua sessão expirou" do GLPI (URL com error=3). Ela também tem link para logout.php,
+        então não pode ser confundida com estar logado."""
+        try:
+            return "error=3" in self.driver.current_url or self.existe(self.SEL_SESSAO_EXPIRADA)
+        except WebDriverException:
+            return False
+
+    def esta_logado(self) -> bool:
+        return self.existe(self.SEL_LOGADO) and not self.na_tela_de_login()
 
     # ------------------------------------------------------------------ login
 
@@ -163,9 +178,14 @@ class AberturaChamado(Automation):
         """Preenche o login da Microsoft com a senha salva no Windows; o código do SMS é sempre digitado à mão."""
         self.driver.get(f"{self.url}/front/central.php")
         self.aguardar_carregar()
-        if self.existe(self.SEL_LOGADO):
+        if self.esta_logado():
             logging.info("GLPI JÁ ESTÁ LOGADO")
             return
+        if self.sessao_expirada():
+            # "Sua sessão expirou": o link "Faça login novamente" leva para a tela de login com o botão da Microsoft
+            logging.info("SESSÃO DO GLPI EXPIROU, INDO PARA A TELA DE LOGIN")
+            self.driver.get(f"{self.url}/front/logout.php?noAUTO=1")
+            self.aguardar_carregar()
 
         logging.info("GLPI PEDIU LOGIN")
         automatico = False
@@ -179,7 +199,12 @@ class AberturaChamado(Automation):
 
         limite = time.time() + 60 * int(self.config.get("minutos_espera_login", 10))
         while time.time() < limite:
-            if self.existe(self.SEL_LOGADO):
+            try:
+                self.driver.current_url
+            except WebDriverException as ex:
+                if any(e in str(ex).lower() for e in ERROS_SESSAO):
+                    raise Exception("A janela do Chrome do robô foi fechada durante o login. Rode de novo.")
+            if self.esta_logado():
                 logging.info("LOGIN CONFIRMADO")
                 return
             if self.existe(self.SEL_MS_CONTINUAR_CONECTADO):
@@ -197,7 +222,7 @@ class AberturaChamado(Automation):
         fim = time.time() + 30
         while time.time() < fim and not (self.existe(self.SEL_MS_EMAIL) or self.existe(self.SEL_MS_SENHA)
                                          or self.existe(self.SEL_MS_CONTAS)):
-            if self.existe(self.SEL_LOGADO):
+            if self.esta_logado():
                 return False
             time.sleep(0.5)
 
@@ -297,7 +322,7 @@ class AberturaChamado(Automation):
             logging.warning(f"CARD AZURE NÃO CRIADO: {ex}")
 
     def preencher_formulario(self, chamado: ChamadoGlpiModel):
-        self.abrir_pagina(f"{self.url}/marketplace/formcreator/front/formdisplay.php?id={self.config['id_formulario_rpa']}")
+        self.abrir_pagina(f"{self.url}/Form/Render/{self.config['id_formulario_rpa']}")
         radio = self.wait_until_exists(self.SEL_RADIO_CONSULTAS)
         self.driver.execute_script("arguments[0].click();", radio)
 
@@ -329,7 +354,8 @@ class AberturaChamado(Automation):
     def enviar_formulario(self, chamado: ChamadoGlpiModel):
         """Envia e pega o número. Antes de clicar de novo, procura o chamado pela referência para não duplicar."""
         for tentativa in range(1, 4):
-            botoes = self.driver.find_elements(*self.SEL_BOTAO_ENVIAR)
+            # no GLPI 11 o botão continua no HTML (escondido) depois do envio: só clica se estiver visível
+            botoes = [b for b in self.driver.find_elements(*self.SEL_BOTAO_ENVIAR) if b.is_displayed()]
             if not botoes:
                 break
             self.clicar(botoes[0])
